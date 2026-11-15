@@ -14,7 +14,9 @@ import com.bfp.quizarena.data.remote.dto.CreateAnswerRequest
 import com.bfp.quizarena.data.remote.dto.CreateQuestionRequest
 import com.bfp.quizarena.data.remote.dto.CreateQuizRequest
 import androidx.lifecycle.viewModelScope
+import com.bfp.quizarena.data.remote.dto.QuizWithQuestionsDto
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 
 class CreateQuizViewModel(
     private val quizRepository: QuizRepository
@@ -63,7 +65,7 @@ class CreateQuizViewModel(
             }
             is CreateQuizAction.QuestionTextChanged -> {
                 _uiState.update { state ->
-                   val updatedQuestions = state.quiz.questions.map { question ->
+                    val updatedQuestions = state.quiz.questions.map { question ->
                         if (action.questionId == question.id)
                         {
                             question.copy(text = action.text)
@@ -154,11 +156,15 @@ class CreateQuizViewModel(
                     val updatedQuestions = state.quiz.questions.map { question ->
                         if (question.id == action.questionId)
                         {
-                            question.copy(
-                                options = question.options.filterNot { answer ->
-                                    answer.id == action.answerId
-                                }
-                            )
+                            if (question.options.size > 2) {
+                                question.copy(
+                                    options = question.options.filterNot { answer ->
+                                        answer.id == action.answerId
+                                    }
+                                )
+                            } else {
+                                question
+                            }
                         } else {
                             question
                         }
@@ -192,12 +198,36 @@ class CreateQuizViewModel(
                     )
                 }
             }
+            is CreateQuizAction.ReorderQuestions -> {
+                _uiState.update { state ->
+                    val updatedQuestions = state.quiz.questions.toMutableList()
+                    val movedQuestion = updatedQuestions.removeAt(action.fromIndex)
+                    updatedQuestions.add(action.toIndex, movedQuestion)
+                    state.copy(
+                        quiz = state.quiz.copy(
+                            questions = updatedQuestions
+                        )
+                    )
+                }
+            }
+            is CreateQuizAction.LoadQuiz -> {
+                loadQuiz(action.quizId)
+            }
+            CreateQuizAction.SuccessMessageConsumed -> {
+                _uiState.update { state ->
+                    state.copy(successMessage = null)
+                }
+            }
             CreateQuizAction.SaveQuiz -> {
                 val quiz = _uiState.value.quiz
+                val editingQuizId = _uiState.value.editingQuizId
                 val validationError = validateQuiz(quiz)
                 if (validationError != null) {
                     _uiState.update { state ->
-                        state.copy(errorMessage = validationError)
+                        state.copy(
+                            errorMessage = validationError,
+                            successMessage = null
+                        )
                     }
                 } else {
                     _uiState.update { state ->
@@ -211,25 +241,54 @@ class CreateQuizViewModel(
                                 successMessage = null
                             )
                         }
-                        val statusCode = quizRepository.createQuiz(toCreateQuizRequest(quiz))
-                        if (statusCode == 201) {
-                            _uiState.update { state ->
-                                state.copy(
-                                    isSaving = false,
-                                    errorMessage = null,
-                                    successMessage = "Quiz zapisany pomyślnie!"
+                        try {
+                            val statusCode = if (editingQuizId == null) {
+                                quizRepository.createQuiz(
+                                    createQuizRequest = toCreateQuizRequest(quiz)
+                                )
+                            } else {
+                                quizRepository.updateQuiz(
+                                    quizId = editingQuizId,
+                                    createQuizRequest = toCreateQuizRequest(quiz)
                                 )
                             }
-                        } else {
+
+                            val expectedStatusCode = if (editingQuizId == null) {
+                                201
+                            } else {
+                                200
+                            }
+
+                            if (statusCode == expectedStatusCode) {
+                                _uiState.update { state ->
+                                    state.copy(
+                                        quiz = QuizDraft(),
+                                        editingQuizId = null,
+                                        isSaving = false,
+                                        errorMessage = null,
+                                        successMessage = "Quiz saved successfully!"
+                                    )
+                                }
+                            } else {
+                                _uiState.update { state ->
+                                    state.copy(
+                                        isSaving = false,
+                                        errorMessage = "Failed to save quiz. HTTP code: $statusCode",
+                                        successMessage = null
+                                    )
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
                             _uiState.update { state ->
                                 state.copy(
                                     isSaving = false,
-                                    errorMessage = "Nie udało się zapisać quizu. Kod HTTP: $statusCode",
+                                    errorMessage = "Something went wrong. Please try again.",
                                     successMessage = null
                                 )
                             }
                         }
-
                     }
                 }
             }
@@ -257,32 +316,32 @@ class CreateQuizViewModel(
     }
     private fun validateQuiz(quiz: QuizDraft): String? {
         if (quiz.title.isBlank()) {
-            return "Podaj tytuł quizu."
+            return "Enter a quiz title."
         }
 
         if (quiz.description.isBlank()) {
-            return "Podaj opis quizu."
+            return "Enter a quiz description."
         }
 
         if (quiz.questions.isEmpty()) {
-            return "Dodaj przynajmniej jedno pytanie."
+            return "Add at least one question."
         }
 
         for ((questionIndex, question) in quiz.questions.withIndex()) {
             val questionNumber = questionIndex + 1
 
             if (question.text.isBlank()) {
-                return "Uzupełnij treść pytania $questionNumber."
+                return "Enter the text for question $questionNumber."
             }
 
             if (question.options.size < 2) {
-                return "Pytanie $questionNumber musi mieć przynajmniej dwie odpowiedzi."
+                return "Question $questionNumber must have at least two answers."
             }
 
             for ((answerIndex, answer) in question.options.withIndex()) {
                 if (answer.text.isBlank()) {
                     val answerNumber = answerIndex + 1
-                    return "Uzupełnij treść odpowiedzi $answerNumber w pytaniu $questionNumber."
+                    return "Enter answer $answerNumber for question $questionNumber."
                 }
             }
 
@@ -293,18 +352,83 @@ class CreateQuizViewModel(
             when (question.type) {
                 QuestionType.SINGLE_CHOICE -> {
                     if (correctAnswersCount != 1) {
-                        return "Pytanie $questionNumber musi mieć dokładnie jedną poprawną odpowiedź."
+                        return "Question $questionNumber must have exactly one correct answer."
                     }
                 }
 
                 QuestionType.MULTIPLE_CHOICE -> {
                     if (correctAnswersCount < 2) {
-                        return "Pytanie $questionNumber musi mieć przynajmniej dwie poprawne odpowiedzi."
+                        return "Question $questionNumber must have at least two correct answers."
                     }
                 }
             }
         }
-
         return null
+    }
+    private fun loadQuiz(
+        quizId: Long
+    ) {
+        _uiState.update { state ->
+            state.copy(
+                isLoadingQuiz = true,
+                errorMessage = null
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val response = quizRepository.getQuizById(quizId)
+                val quizDraft = response.toQuizDraft()
+                _uiState.update { state ->
+                    state.copy(
+                        quiz = quizDraft,
+                        editingQuizId = quizId,
+                        errorMessage = null
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { state ->
+                    state.copy(
+                        errorMessage = e.message ?: "Failed to load quiz"
+                    )
+                }
+            } finally {
+                _uiState.update { state ->
+                    state.copy(
+                        isLoadingQuiz = false
+                    )
+                }
+            }
+        }
+    }
+    private fun QuizWithQuestionsDto.toQuizDraft(): QuizDraft {
+        return QuizDraft(
+            title = title.orEmpty(),
+            description = description.orEmpty(),
+            questions = questions.map { question ->
+
+                val correctAnswersCount = question.options.count {
+                    it.correct == true
+                }
+
+                QuestionDraft(
+                    type = if (correctAnswersCount > 1) {
+                        QuestionType.MULTIPLE_CHOICE
+                    } else {
+                        QuestionType.SINGLE_CHOICE
+                    },
+                    text = question.text.orEmpty(),
+                    remoteId = question.id,
+                    options = question.options.map { answer ->
+                        AnswerDraft(
+                            text = answer.text.orEmpty(),
+                            isCorrect = answer.correct ?: false,
+                            remoteId = answer.id
+                        )
+                    }
+                )
+            }
+        )
     }
 }

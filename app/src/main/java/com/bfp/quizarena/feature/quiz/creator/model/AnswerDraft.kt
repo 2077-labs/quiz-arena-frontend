@@ -6,4 +6,5 @@ data class AnswerDraft(
     val id: UUID = UUID.randomUUID(),
     val text: String = "",
     val isCorrect: Boolean = false,
+    val remoteId: Long? = null
     )

@@ -14,5 +14,8 @@ sealed interface CreateQuizAction
     data class RemoveQuestion(val questionId: UUID) : CreateQuizAction
     data class RemoveAnswer(val questionId: UUID, val answerId: UUID) : CreateQuizAction
     data class AddAnswer(val questionId: UUID) : CreateQuizAction
+    data class ReorderQuestions(val fromIndex: Int, val toIndex: Int) : CreateQuizAction
+    data class LoadQuiz(val quizId: Long) : CreateQuizAction
+    data object SuccessMessageConsumed : CreateQuizAction
     object SaveQuiz : CreateQuizAction
 }

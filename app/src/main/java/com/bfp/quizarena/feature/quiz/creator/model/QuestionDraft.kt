@@ -8,4 +8,5 @@ data class QuestionDraft (
     val id: UUID = UUID.randomUUID(),
     val text: String = "",
     val options: List<AnswerDraft> = emptyList(),
+    val remoteId: Long? = null,
 )
