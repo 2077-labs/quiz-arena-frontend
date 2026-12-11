@@ -47,9 +47,12 @@ class RemoteQuizRepository(
                 parameter("sort", sortCriterion)
             }
 
-            searchText?.let {
-                parameter("searchText", it)
-            }
+            searchText
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { query ->
+                    parameter("searchText", query)
+                }
         }
 
         return response.body<PagedQuizzesResponse>()

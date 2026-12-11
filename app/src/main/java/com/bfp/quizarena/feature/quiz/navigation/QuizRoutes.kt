@@ -11,3 +11,22 @@ data class QuestionEditorRoute(
 
 @Serializable
 data object LibraryRoute
+
+@Serializable
+data object JoinRoomRoute
+
+@Serializable
+data object LobbyRoute
+
+@Serializable
+data object DiscoverRoute
+
+@Serializable
+data class QuizDetailsRoute(
+    val quizId: Long
+)
+
+@Serializable
+data class QuizPlayRoute(
+    val quizId: Long
+)
