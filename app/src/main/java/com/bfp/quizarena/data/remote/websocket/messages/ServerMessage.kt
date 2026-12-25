@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 sealed interface ServerMessage {
+
     @Serializable
     @SerialName("joined")
     data class Joined(
@@ -34,10 +35,7 @@ sealed interface ServerMessage {
     @Serializable
     @SerialName("round_result")
     data class RoundResult(
-        val questionId: Long,
-        val correctOptionId: Long,
-        val distribution: Map<Long, Int>,
-        val leaderboard: List<RoundLeaderboardEntryDto>
+        val roundResult: RoundResultDto
     ) : ServerMessage
 
     @Serializable
@@ -51,22 +49,34 @@ sealed interface ServerMessage {
     data class RejoinSnapshot(
         val snapshot: RejoinSnapshotData
     ) : ServerMessage
+
     @Serializable
     @SerialName("error")
     data class ErrorMsg(
         val error: ErrorDto
     ) : ServerMessage
+
     @Serializable
     @SerialName("host_status")
     data class HostStatus(
-        val connected: Boolean
+        val connected: Boolean,
+        val closesAt: Long? = null
+    ) : ServerMessage
+
+    @Serializable
+    @SerialName("room_closed")
+    data class RoomClosed(
+        val reason: String
     ) : ServerMessage
 }
+
 @Serializable
 data class RejoinSnapshotData(
     val roomState: RoomState,
     val question: QuestionDto?,
     val alreadyAnswered: Boolean,
     val myScore: Int,
-    val leaderboard: List<RoundLeaderboardEntryDto>
+    val leaderboard: List<RoundLeaderboardEntryDto>,
+    val lastResult: RoundResultDto? = null,
+    val hostConnected: Boolean = false
 )

@@ -16,16 +16,52 @@ import kotlinx.coroutines.Job
 import com.bfp.quizarena.data.repository.RoomRepository
 import com.bfp.quizarena.data.remote.dto.CreateRoomRequest
 import com.bfp.quizarena.data.remote.websocket.messages.ErrorDto
+import com.bfp.quizarena.data.local.GameSessionStorage
+
 
 class GameViewModel(
     private val quizWebSocketClient: QuizWebSocketClient,
-    private val roomRepository: RoomRepository
+    private val roomRepository: RoomRepository,
+    private val gameSessionStorage: GameSessionStorage
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(GameUiState())
     val uiState: StateFlow<GameUiState> = _uiState.asStateFlow()
     private var isJoinInProgress = false
     private var isRoomCreationInProgress = false
     private var messageListenerJob: Job? = null
+
+    init {
+        val savedSession = gameSessionStorage.getSession()
+
+        if (savedSession != null && savedSession.gameStarted) {
+            Log.d(
+                "GameViewModel",
+                "Odnaleziono sesję trwającej gry: ${savedSession.roomCode}"
+            )
+
+            onAction(
+                GameAction.RejoinRoom(
+                    roomCode = savedSession.roomCode,
+                    playerId = savedSession.playerId,
+                    token = savedSession.token,
+                    isHost = savedSession.isHost
+                )
+            )
+        } else {
+            if (savedSession != null) {
+                Log.d(
+                    "GameViewModel",
+                    "Zapisana sesja dotyczy lobby. Usuwam ją."
+                )
+                gameSessionStorage.clear()
+            } else {
+                Log.d(
+                    "GameViewModel",
+                    "Brak zapisanej sesji pokoju"
+                )
+            }
+        }
+    }
 
     fun onAction(action: GameAction) {
         when(action) {
@@ -45,8 +81,9 @@ class GameViewModel(
                             e
                         )
                     } finally {
-                        _uiState.value = GameUiState()
-                    }
+                    gameSessionStorage.clear()
+                    _uiState.value = GameUiState()
+                }
                 }
             }
 
@@ -57,6 +94,12 @@ class GameViewModel(
                 }
 
                 isJoinInProgress = true
+
+                _uiState.update { state ->
+                    state.copy(
+                        isHost = false
+                    )
+                }
 
                 viewModelScope.launch {
                     try {
@@ -102,6 +145,13 @@ class GameViewModel(
 
                 isRoomCreationInProgress = true
 
+                _uiState.update { state ->
+                    state.copy(
+                        isCreatingRoom = true,
+                        error = null
+                    )
+                }
+
                 viewModelScope.launch {
                     try {
                         val response = roomRepository.createRoom(
@@ -110,6 +160,21 @@ class GameViewModel(
                                 hostNick = action.hostNick
                             )
                         )
+
+                        gameSessionStorage.save(
+                            roomCode = response.roomCode,
+                            playerId = response.playerId,
+                            token = response.token,
+                            isHost = true
+                        )
+
+                        _uiState.update { state ->
+                            state.copy(
+                                selectedQuizTitle = action.quizTitle,
+                                selectedQuizQuestionCount = action.questionCount,
+                                isHost = true
+                            )
+                        }
 
                         Log.d(
                             "GameViewModel",
@@ -120,7 +185,8 @@ class GameViewModel(
                             GameAction.RejoinRoom(
                                 roomCode = response.roomCode,
                                 playerId = response.playerId,
-                                token = response.token
+                                token = response.token,
+                                isHost = true
                             )
                         )
 
@@ -132,6 +198,7 @@ class GameViewModel(
                         )
                         _uiState.update {
                             it.copy(
+                                isCreatingRoom = false,
                                 error = ErrorDto(
                                     code = "ROOM_CREATION_FAILED",
                                     message = e.message ?: "Nie udało się utworzyć pokoju",
@@ -144,7 +211,48 @@ class GameViewModel(
                     }
                 }
             }
-            GameAction.NextQuestion -> TODO()
+            GameAction.NextQuestion -> {
+            val currentState = _uiState.value
+
+            if (
+                !currentState.isHost ||
+                !currentState.isConnected ||
+                currentState.roomState != RoomState.RESULT
+            ) {
+                return
+            }
+
+            viewModelScope.launch {
+                try {
+                    quizWebSocketClient.sendMessage(
+                        ClientMessage.NextQuestion
+                    )
+
+                    Log.d(
+                        "GameViewModel",
+                        "Wysłano wiadomość NextQuestion"
+                    )
+
+                } catch (e: Exception) {
+                    Log.e(
+                        "GameViewModel",
+                        "Błąd przechodzenia do następnego pytania",
+                        e
+                    )
+
+                    _uiState.update { state ->
+                        state.copy(
+                            error = ErrorDto(
+                                code = "NEXT_QUESTION_FAILED",
+                                message = e.message
+                                    ?: "Nie udało się przejść do następnego pytania",
+                                validationErrors = emptyMap()
+                            )
+                        )
+                    }
+                }
+            }
+        }
             is GameAction.RejoinRoom -> {
                 if (isJoinInProgress || _uiState.value.isConnected) {
                     Log.d("GameViewModel", "Pomijam ponowne dołączenie")
@@ -156,6 +264,7 @@ class GameViewModel(
                 _uiState.update {
                     it.copy(
                         roomCode = action.roomCode,
+                        isHost = action.isHost,
                         error = null
                     )
                 }
@@ -193,8 +302,97 @@ class GameViewModel(
                     }
                 }
             }
-            GameAction.StartGame -> TODO()
-            is GameAction.SubmitAnswer -> TODO()
+            GameAction.StartGame -> {
+                if (!_uiState.value.isHost || !_uiState.value.isConnected) {
+                    return
+                }
+
+                viewModelScope.launch {
+                    try {
+                        quizWebSocketClient.sendMessage(
+                            ClientMessage.StartGame
+                        )
+
+                        Log.d(
+                            "GameViewModel",
+                            "Wysłano wiadomość StartGame"
+                        )
+
+                    } catch (e: Exception) {
+                        Log.e(
+                            "GameViewModel",
+                            "Błąd podczas rozpoczynania gry",
+                            e
+                        )
+
+                        _uiState.update { state ->
+                            state.copy(
+                                error = ErrorDto(
+                                    code = "START_GAME_FAILED",
+                                    message = e.message ?: "Nie udało się rozpocząć gry",
+                                    validationErrors = emptyMap()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            is GameAction.SubmitAnswer -> {
+                val currentState = _uiState.value
+                val currentQuestion = currentState.question
+
+                if (
+                    !currentState.isConnected ||
+                    currentState.roomState != RoomState.QUESTION ||
+                    currentState.alreadyAnswered ||
+                    currentState.isSubmittingAnswer ||
+                    currentQuestion == null ||
+                    currentQuestion.questionId != action.questionId
+                ) {
+                    return
+                }
+
+                _uiState.update {
+                    it.copy(
+                        isSubmittingAnswer = true,
+                        error = null
+                    )
+                }
+
+                viewModelScope.launch {
+                    try {
+                        quizWebSocketClient.sendMessage(
+                            ClientMessage.SubmitAnswer(
+                                questionId = action.questionId,
+                                optionId = action.optionId
+                            )
+                        )
+
+                        Log.d(
+                            "GameViewModel",
+                            "Wysłano odpowiedź: ${action.optionId}"
+                        )
+
+                    } catch (e: Exception) {
+                        Log.e(
+                            "GameViewModel",
+                            "Błąd wysyłania odpowiedzi",
+                            e
+                        )
+
+                        _uiState.update {
+                            it.copy(
+                                isSubmittingAnswer = false,
+                                error = ErrorDto(
+                                    code = "SUBMIT_ANSWER_FAILED",
+                                    message = e.message ?: "Nie udało się wysłać odpowiedzi",
+                                    validationErrors = emptyMap()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -205,7 +403,8 @@ class GameViewModel(
                 is ServerMessage.AnswerAck -> {
                     _uiState.update { state ->
                         state.copy(
-                            alreadyAnswered = true
+                            alreadyAnswered = true,
+                            isSubmittingAnswer = false
                         )
                     }
                 }
@@ -214,7 +413,9 @@ class GameViewModel(
 
                     _uiState.update { state ->
                         state.copy(
-                            error = message.error
+                            error = message.error,
+                            isCreatingRoom = false,
+                            isSubmittingAnswer = false
                         )
                     }
                 }
@@ -229,10 +430,17 @@ class GameViewModel(
                 is ServerMessage.Joined -> {
                     isJoinInProgress = false
 
+                    gameSessionStorage.save(
+                        roomCode = message.roomCode,
+                        playerId = message.playerId,
+                        token = message.token
+                    )
+
                     _uiState.update { state ->
                         state.copy(
                             isConnected = true,
-                            roomCode = message.roomCode
+                            roomCode = message.roomCode,
+                            isCreatingRoom = false
                         )
                     }
                 }
@@ -245,10 +453,14 @@ class GameViewModel(
                 }
                 is ServerMessage.QuestionMsg -> {
                     _uiState.update { state ->
+                        gameSessionStorage.markGameStarted()
                         state.copy(
                             roomState = RoomState.QUESTION,
                             question = message.question,
-                            alreadyAnswered = false
+                            alreadyAnswered = false,
+                            isSubmittingAnswer = false,
+                            roundResult = null,
+                            error = null
                         )
                     }
                 }
@@ -262,7 +474,11 @@ class GameViewModel(
                             alreadyAnswered = message.snapshot.alreadyAnswered,
                             myScore = message.snapshot.myScore,
                             leaderboard = message.snapshot.leaderboard,
-                            isConnected = true
+                            isConnected = true,
+                            isCreatingRoom = false,
+                            roundResult = message.snapshot.lastResult,
+                            hostConnected =  message.snapshot.hostConnected,
+                            hostClosesAt = null,
                         )
                     }
                 }
@@ -270,17 +486,31 @@ class GameViewModel(
                     _uiState.update { state ->
                         state.copy(
                             roomState = RoomState.RESULT,
-                            roundResult = message,
-                            leaderboard = message.leaderboard
+                            roundResult = message.roundResult,
+                            leaderboard = message.roundResult.leaderboard,
+                            isSubmittingAnswer = false
                         )
                     }
                 }
                 is ServerMessage.HostStatus -> {
-                    Log.d(
-                        "GameViewModel",
-                        "Status hosta: ${message.connected}"
-                    )
-                    
+                    _uiState.update { state ->
+                        state.copy(
+                            hostConnected = message.connected,
+                            hostClosesAt = message.closesAt
+                        )
+                    }
+                }
+                is ServerMessage.RoomClosed -> {
+                    _uiState.update { state ->
+                        state.copy(
+                            isConnected = false,
+                            error = ErrorDto(
+                                code = "ROOM_CLOSED",
+                                message = "Pokój został zamknięty: ${message.reason}",
+                                validationErrors = emptyMap()
+                            )
+                        )
+                    }
                 }
             }
         }

@@ -8,13 +8,16 @@ sealed interface GameAction {
 
     data class CreateRoom(
         val quizId: Long,
-        val hostNick: String
+        val hostNick: String,
+        val quizTitle: String? = null,
+        val questionCount: Int? = null
     ) : GameAction
 
     data class RejoinRoom(
         val roomCode: String,
         val playerId: String,
-        val token: String
+        val token: String,
+        val isHost: Boolean = false
     ) : GameAction
 
     data object StartGame : GameAction

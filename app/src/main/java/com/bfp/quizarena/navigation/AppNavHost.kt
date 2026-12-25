@@ -1,7 +1,9 @@
 package com.bfp.quizarena.navigation
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,6 +40,14 @@ import org.koin.core.parameter.parametersOf
 import java.util.UUID
 import com.bfp.quizarena.feature.quiz.play.GameViewModel
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import com.bfp.quizarena.data.remote.websocket.messages.RoomState
+import com.bfp.quizarena.feature.quiz.play.GameAction
+import com.bfp.quizarena.feature.quiz.play.GameScreen
+import com.bfp.quizarena.feature.quiz.play.HostDisconnectedDialog
 import com.bfp.quizarena.feature.quiz.room.lobby.LobbyScreen
 
 @Composable
@@ -53,14 +63,52 @@ fun AppNavHost(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
 
-    LaunchedEffect(gameUiState.isConnected, currentDestination) {
+    var isLeavingRoom by remember {
+        mutableStateOf(false)
+    }
+
+    LaunchedEffect(
+        gameUiState.isConnected,
+        currentDestination,
+        isLeavingRoom
+    ) {
         if (
             gameUiState.isConnected &&
+            !isLeavingRoom &&
             currentDestination?.hasRoute<JoinRoomRoute>() == true
         ) {
             navController.navigate(LobbyRoute) {
                 launchSingleTop = true
             }
+        }
+    }
+    LaunchedEffect(
+        isLeavingRoom,
+        gameUiState.isConnected,
+        currentDestination
+    ) {
+        if (isLeavingRoom) {
+            if (!gameUiState.isConnected) {
+                if (currentDestination?.hasRoute<JoinRoomRoute>() != true) {
+                    navController.navigate(JoinRoomRoute) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                        restoreState = false
+                    }
+                } else if (
+                    currentDestination.hasRoute<JoinRoomRoute>() == true
+                ) {
+                    isLeavingRoom = false
+                }
+            }
+        }
+    }
+    LaunchedEffect(gameUiState.error?.code) {
+        if (gameUiState.error?.code == "ROOM_CLOSED") {
+            isLeavingRoom = true
+            gameViewModel.onAction(GameAction.Disconnect)
         }
     }
 
@@ -142,12 +190,51 @@ fun AppNavHost(
             }
 
             composable<LobbyRoute> {
-                LobbyScreen(
-                    gameViewModel = gameViewModel,
-                    onLeaveRoom = {
-                        navController.popBackStack()
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (isLeavingRoom) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    } else {
+                        if (gameUiState.roomState == RoomState.LOBBY)
+                        {
+                            LobbyScreen(
+                                gameViewModel = gameViewModel,
+                                onLeaveRoom = {
+                                    isLeavingRoom = true
+                                }
+                            )
+                        } else {
+                            GameScreen(
+                                gameUiState = gameUiState,
+                                onAction = gameViewModel::onAction,
+                                onLeaveRoom = {
+                                    isLeavingRoom = true
+                                    gameViewModel.onAction(GameAction.Disconnect)
+                                }
+                            )
+                        }
+
+                        if (
+                            !gameUiState.hostConnected &&
+                            gameUiState.hostClosesAt != null
+                        ) {
+                            HostDisconnectedDialog(
+                                closesAt = gameUiState.hostClosesAt!!,
+                                onLeaveRoom = {
+                                    isLeavingRoom = true
+                                    gameViewModel.onAction(GameAction.Disconnect)
+                                }
+                            )
+                        }
+
                     }
-                )
+                }
             }
 
             composable<DiscoverRoute> {

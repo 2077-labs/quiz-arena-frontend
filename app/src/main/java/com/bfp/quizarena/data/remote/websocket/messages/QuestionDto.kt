@@ -4,10 +4,11 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class QuestionDto(
-    val id: Long,
-    val timeLimitSec: Int,
-    val points: Int,
-    val position: Int,
+    val questionId: Long,
+    val index: Int,
+    val totalQuestions: Int,
     val text: String,
-    val options: List<AnswerOptionDto>
+    val options: List<AnswerOptionDto>,
+    val endsAt: Long,
+    val serverNow: Long
 )

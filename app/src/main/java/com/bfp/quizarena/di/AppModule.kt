@@ -24,6 +24,7 @@ import com.bfp.quizarena.data.remote.websocket.QuizWebSocketClient
 import com.bfp.quizarena.feature.quiz.play.GameViewModel
 import com.bfp.quizarena.data.remote.RemoteRoomRepository
 import com.bfp.quizarena.data.repository.RoomRepository
+import com.bfp.quizarena.data.local.GameSessionStorage
 
 val appModule = module {
 
@@ -51,6 +52,11 @@ val appModule = module {
             json = get()
         )
     }
+
+    single<GameSessionStorage> {
+        GameSessionStorage(get())
+    }
+
     // Repository
     single<QuizRepository> {
         RemoteQuizRepository(get())
@@ -62,9 +68,9 @@ val appModule = module {
     // ViewModels
     viewModel { CreateQuizViewModel(get()) }
     viewModel { LibraryViewModel(get()) }
-    viewModel { JoinRoomViewModel() }
+    viewModel { JoinRoomViewModel(get()) }
     viewModel { DiscoverViewModel(get()) }
-    viewModel { GameViewModel(get(), get()) }
+    viewModel { GameViewModel(get(), get(), get()) }
     viewModel { (quizId: Long) ->
         QuizDetailsViewModel(
             quizRepository = get(),

@@ -19,12 +19,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -57,6 +62,12 @@ fun JoinRoomScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val gameUiState by gameViewModel.uiState.collectAsStateWithLifecycle()
+    var quizDropdownExpanded by remember {
+        mutableStateOf(false)
+    }
+    val selectedQuiz = uiState.quizzes.firstOrNull {
+        it.id == uiState.selectedQuizId
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -223,6 +234,72 @@ fun JoinRoomScreen(
                             )
                         )
 
+                        Box(
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = {
+                                    quizDropdownExpanded = true
+                                },
+                                enabled = uiState.quizzes.isNotEmpty(),
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = LightPurple,
+                                    contentColor = DeepPurple
+                                ),
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Text(
+                                    text = when {
+                                        uiState.isLoadingQuizzes -> "Loading quizzes..."
+                                        selectedQuiz != null -> selectedQuiz.title
+                                        else -> "Select quiz"
+                                    }
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = quizDropdownExpanded,
+                                onDismissRequest = {
+                                    quizDropdownExpanded = false
+                                }
+                            ) {
+                                uiState.quizzes.forEach { quiz ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    text = quiz.title,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+
+                                                Text(
+                                                    text = "${quiz.questionCount} questions",
+                                                    fontSize = 12.sp,
+                                                    color = Color.Gray
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            viewModel.onAction(
+                                                JoinRoomAction.QuizSelected(quiz.id)
+                                            )
+
+                                            quizDropdownExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        uiState.quizLoadError?.let { error ->
+                            Text(
+                                text = "Could not load quizzes: $error",
+                                color = Color(0xFFD32F2F),
+                                fontSize = 12.sp
+                            )
+                        }
+
                         uiState.errorMessage?.let { message ->
                             Text(
                                 text = message,
@@ -274,13 +351,17 @@ fun JoinRoomScreen(
 
                 Button(
                     onClick = {
-                        if (viewModel.validateNickname()) {
-                            gameViewModel.onAction(
-                                GameAction.CreateRoom(
-                                    quizId = 2L,
-                                    hostNick = uiState.nickname.trim()
+                        if (viewModel.validateCreateRoom()) {
+                            uiState.selectedQuizId?.let { quizId ->
+                                gameViewModel.onAction(
+                                    GameAction.CreateRoom(
+                                        quizId = quizId,
+                                        hostNick = uiState.nickname.trim(),
+                                        quizTitle = selectedQuiz?.title,
+                                        questionCount = selectedQuiz?.questionCount
+                                    )
                                 )
-                            )
+                            }
                         }
                     },
                     modifier = Modifier

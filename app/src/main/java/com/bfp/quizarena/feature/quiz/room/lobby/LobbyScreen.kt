@@ -1,4 +1,3 @@
-
 package com.bfp.quizarena.feature.quiz.room.lobby
 
 import android.content.ClipData
@@ -28,7 +27,7 @@ fun LobbyScreen(
     onLeaveRoom: () -> Unit
 ) {
     val gameUiState by gameViewModel.uiState.collectAsStateWithLifecycle()
-
+    val selectedQuizTitle = gameUiState.selectedQuizTitle.orEmpty()
     val clipboard = LocalClipboard.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -55,7 +54,6 @@ fun LobbyScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        // Room code card
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
@@ -103,9 +101,64 @@ fun LobbyScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
-        // Players card
+        Button(
+            onClick = {
+                gameViewModel.onAction(GameAction.Disconnect)
+                onLeaveRoom()
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.White,
+                contentColor = Color(0xFF541AC7)
+            ),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Text(
+                text = "Leave room",
+                style = MaterialTheme.typography.titleMedium
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+
+        if (selectedQuizTitle.isNotBlank()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = Color.White
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "SELECTED QUIZ",
+                        color = Color(0xFF777681),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+
+                    Text(
+                        text = selectedQuizTitle,
+                        color = Color(0xFF1A1B21),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+
+                    gameUiState.selectedQuizQuestionCount?.let { count ->
+                        Text(
+                            text = "$count questions",
+                            color = Color(0xFF777681),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
@@ -170,6 +223,29 @@ fun LobbyScreen(
                         }
                     }
                 }
+            }
+        }
+        if (gameUiState.isHost) {
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Button(
+                onClick = {
+                    gameViewModel.onAction(GameAction.StartGame)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+                enabled = gameUiState.isConnected,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFFFD54F),
+                    contentColor = Color(0xFF40109F)
+                ),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text(
+                    text = "Rozpocznij grę",
+                    style = MaterialTheme.typography.titleMedium
+                )
             }
         }
     }
