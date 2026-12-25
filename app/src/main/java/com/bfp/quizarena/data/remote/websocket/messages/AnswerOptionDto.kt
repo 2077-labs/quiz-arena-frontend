@@ -5,7 +5,5 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class AnswerOptionDto(
     val id: Long,
-    val text: String,
-    val position: Int,
-    val correct: Boolean
+    val text: String
 )
